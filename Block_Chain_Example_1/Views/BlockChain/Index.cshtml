@@ -1,0 +1,191 @@
+﻿@model IEnumerable<Block_Chain_Example_1.Models.Block>
+
+@{
+    ViewData["Title"] = "Index";
+    int? firstInvalidIndex = ViewBag.FirstInvalidIndex as int?;
+}
+
+<h1>Index</h1>
+
+@* Складність пошуку валідного хешу: кількість нулів на початку блоку *@
+<p>Difficulty @ViewBag.Difficulty</p>
+<form method="post" asp-action="SetDifficulty" class="d-flex gap-2 mb-3">
+    <input type="number" name="difficulty" placeholder="Введіть важкість" class="form-control" style="width: 150px; min=" 1" max="10" step="1" value="@ViewBag.Difficulty"/>
+    <button type="submit" class="btn btn-outline-secondary">Зберегти</button>
+</form>
+
+
+@* ===================================== *@
+@* Кнопки для майнінгу *@
+<form class="d-flex align-items-center gap-2 mb-3" id="miningForm">
+    @Html.AntiForgeryToken()
+    <label for="data" class="form-label mb-0">Дані блоку</label>
+    <input type="text" name="data" id="blockData" placeholder="Введіть дані блоку" class="form-control w-auto" />
+
+    <button type="button" class="btn btn-warning" id="mineAsyncBtn">Майнити (Async)</button>
+    <button type="button" class="btn btn-danger" id="cancelBtn">Зупинити</button>
+</form>
+
+@* Показати прогрес виконання *@
+<div id="miningStatus" style="display: none; margin-top: 1em; font-size: 1.2em;">
+    Виконую майнінг. Поточний nonce: <span id="nonceValue" style="font-weight: bold; color: #007bff;">0</span>
+</div>
+<div id="miningResult" style="display: none; margin-top: 0.5em; font-size: 1em; color: green;">
+    ✅ Майнінг завершено!
+</div>
+<div id="miningStop" style="display: none; margin-top: 0.5em; font-size: 1em; color: red;">
+    ⛔ Майнінг зупинено!
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/6.0.0/signalr.min.js"></script>
+<script>
+    const connection = new signalR.HubConnectionBuilder()
+        .withUrl("/miningHub")
+        .build();
+
+    connection.on("ReceiveProgress", function (nonce) {
+        document.getElementById("miningStatus").style.display = "block";
+        document.getElementById("nonceValue").innerText = nonce.toLocaleString();
+    });
+
+    connection.on("MiningCompleted", function () {
+        document.getElementById("miningStatus").style.display = "none";
+    });
+
+    connection.start().catch(err => console.error("SignalR error:", err));
+</script>
+
+@* ================================== *@
+@* Форма для додавання нового блоку *@
+<form method="post" asp-action="Add" class="mb-3" id="addBlockForm">
+    <div class="mb-2">
+        <label for="privateKeyBase">Приватний ключ (Base64)</label>
+        <textarea name="privateKeyBase" class="form-control" rows="3" placeholder="Вставте приватний ключ у форматі Base64"></textarea>
+    </div>
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-primary"
+                @(ViewBag.HasMinedBlock == false ? "disabled" : "")>
+            Підписати та Додати блок
+        </button>
+        <a asp-action="Search" class="btn btn-secondary">Пошук блоку</a>
+    </div>
+</form>
+
+
+@* ================================== *@
+@* Генерація приватного ключа у форматі Base64 *@
+<form method="post" asp-action="GenerateKey" class="mb-3">
+    <div class="d-flex gap-2">
+        <button type="submit" class="btn btn-success">Згенерувати ключ</button>
+    </div>
+</form>
+
+@if (ViewBag.GeneratedKey != null)
+{
+    <div class="mb-2">
+        <label>Згенерований приватний ключ (Base64):</label>
+        <textarea class="form-control" rows="3" readonly id="generatedKey">@ViewBag.GeneratedKey</textarea>
+        <button type="button" class="btn btn-outline-secondary mt-2" onclick="navigator.clipboard.writeText(document.getElementById('generatedKey').value)">Копіювати ключ</button>
+    </div>
+}
+
+
+@* ================================== *@
+@* Інформаційний блок *@
+@if (ViewBag.Valid == false)
+{
+    <p class="text-danger"><strong>Порушено цілісність ланцюга блоків.</strong></p>
+}
+
+
+@* ================================== *@
+@* ТАБЛИЦЯ блоків *@
+<table class="table table-bordered table-striped">
+    <thead>
+        <tr>
+            <th>@Html.DisplayNameFor(model => model.Index)</th>
+            <th>@Html.DisplayNameFor(model => model.Nonce)</th>
+            <th>@Html.DisplayNameFor(model => model.MiningDurationMs)</th>
+            <th>@Html.DisplayNameFor(model => model.Data)</th>
+            <th>@Html.DisplayNameFor(model => model.PrevHash)</th>
+            <th>@Html.DisplayNameFor(model => model.Hash)</th>
+            <th>@Html.DisplayNameFor(model => model.Timestamp)</th>
+            <th>@Html.DisplayNameFor(model => model.Signature)</th>
+            <th>Статус підпису</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var item in Model)
+        {
+            string rowClass = "";
+
+            if (firstInvalidIndex.HasValue)
+            {
+                if (item.Index < firstInvalidIndex.Value)
+                {
+					rowClass = "table-success"; // валідний блок
+                }
+                else
+                {
+					rowClass = "table-danger"; // невалідний блок і всі після нього
+                }
+            }
+
+            <tr class="@rowClass">
+                <td>@item.Index</td>
+                <td>@item.Nonce</td>
+                <td>@item.MiningDurationMs</td>
+                <td>@item.Data</td>
+                @* <td>@item.PrevHash</td> *@
+                <td>@(item.PrevHash.Length > 12 ? item.PrevHash.Substring(0, 12) + "..." : item.PrevHash)</td>
+                <td>@(item.Hash.Length > 12 ? item.Hash.Substring(0, 12) + "..." : item.Hash)</td>
+                <td>
+                    @item.Timestamp.ToString("dd MMMM yyyy 'р.', HH:mm:ss", new System.Globalization.CultureInfo("uk-UA"))
+                </td>
+                <td>@(item.Signature.Length > 12 ? item.Signature.Substring(0, 12) + "..." : item.Signature)</td>
+                <td>@(item.Verify() ? "валідний" : "невалідний")</td>
+                <td>
+                    <a asp-action="Edit" asp-route-id="@item.Index" class="btn btn-sm btn-warning me-1">Edit</a>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+<script>
+    document.getElementById("mineAsyncBtn").addEventListener("click", function () {
+        document.getElementById("miningResult").style.display = "none";
+        document.getElementById("miningStop").style.display = "none"
+        const data = document.getElementById("blockData").value;
+
+        fetch("/BlockChain/Mining", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "RequestVerificationToken": document.querySelector('input[name="__RequestVerificationToken"]').value
+            },
+            body: new URLSearchParams({ data })
+        })
+        .then(() => {
+            document.querySelector("#addBlockForm button[type='submit']").disabled = false;
+            document.getElementById("miningResult").style.display = "block";
+            document.getElementById("miningStop").style.display = "none";
+        })
+        .catch(err => console.error("Помилка запуску майнінгу:", err));
+    });
+
+        document.getElementById("cancelBtn").addEventListener("click", function () {
+        fetch("/BlockChain/CancelMining", {
+            method: "POST"
+        })
+        .then(() => {
+            document.querySelector("#addBlockForm button[type='submit']").disabled = true;
+            document.getElementById("miningResult").style.display = "none";
+            document.getElementById("miningStop").style.display = "block";
+        })
+        .catch(err => console.error("Помилка скасування майнінгу:", err));
+    });
+
+</script>
+
